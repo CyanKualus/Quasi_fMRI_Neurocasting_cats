@@ -1,5 +1,6 @@
 """GUI defaults and persistence tests."""
 import os
+import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -96,13 +97,38 @@ def test_electrode_labels_reach_the_emg_configuration(tmp_path):
         assert config.left_channels == ("Aux 3.1", "Aux 3.2")
         assert config.right_channels == ("Aux 4.1", "Aux 4.2")
         assert config.recordings == ["om1", "om2", "qm1", "im1"]
-        # Both hands are always screened, whichever one the EEG half analyses.
+        # Both designated hands are screened independently of the EEG hand.
         assert config.left_condition == "left_microrepeat"
         assert config.right_condition == "right_microrepeat"
         assert config.rest_condition == "rest"
         config.validate()
     finally:
         window.close()
+        qapp.processEvents()
+
+
+@pytest.mark.parametrize("omitted", [("left",), ("right",), ("left", "right")])
+def test_blank_emg_pairs_disable_hands_and_persist(tmp_path, omitted):
+    qapp = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    window = _window(tmp_path, "optional-hands.ini")
+    try:
+        for hand in omitted:
+            getattr(window, f"ed_emg_{hand}").clear()
+        config = window._emg_config()
+        config.validate()
+        assert [hand for hand, _, _ in config.enabled_hands()] == [
+            hand for hand in ("left", "right") if hand not in omitted]
+    finally:
+        window.close()
+        qapp.processEvents()
+
+    reopened = _window(tmp_path, "optional-hands.ini")
+    try:
+        for hand in omitted:
+            assert getattr(reopened, f"ed_emg_{hand}").text() == ""
+            assert getattr(reopened._emg_config(), f"{hand}_channels") == ()
+    finally:
+        reopened.close()
         qapp.processEvents()
 
 

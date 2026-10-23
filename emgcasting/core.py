@@ -54,8 +54,8 @@ class ProcessingConfig:
     target_fs: float | None = None
     data_stream: str = "NVX136_Data"
     marker_stream: str = "PsychoPyMarkers"
-    left_channels: tuple[str, str] = ("Aux 1.1", "Aux 1.2")
-    right_channels: tuple[str, str] = ("Aux 2.1", "Aux 2.2")
+    left_channels: tuple[str, ...] = ("Aux 1.1", "Aux 1.2")  # empty skips this hand
+    right_channels: tuple[str, ...] = ("Aux 2.1", "Aux 2.2")
     left_condition: str = "left_microrepeat"
     right_condition: str = "right_microrepeat"
     rest_condition: str = "rest"
@@ -87,8 +87,15 @@ class ProcessingConfig:
     input_unit: str = "V"               # V | mV
     output_root: str = DEFAULT_OUTPUT_ROOT
 
+    def enabled_hands(self) -> list[tuple[str, str, tuple[str, ...]]]:
+        """Hand, trial condition and bipolar pair for designated hands only."""
+        return [(hand, condition, pair) for hand, condition, pair in (
+            ("left", self.left_condition, self.left_channels),
+            ("right", self.right_condition, self.right_channels),
+        ) if pair]
+
     def validate(self) -> None:
-        if not self.recordings:
+        if self.enabled_hands() and not self.recordings:
             raise ValueError("at least one recording is required")
         if self.rest_trim_start_s < 0 or self.rest_trim_end_s < 0:
             raise ValueError("rest trims must not be negative")
@@ -123,8 +130,11 @@ class ProcessingConfig:
             raise ValueError("rest pseudo-trial step must be positive")
         if not np.isfinite(self.marker_shift_s):
             raise ValueError("marker time shift must be finite")
-        if len(self.left_channels) != 2 or len(self.right_channels) != 2:
-            raise ValueError("each hand needs exactly two channels for bipolar EMG")
+        for hand, _condition, pair in self.enabled_hands():
+            if len(pair) != 2 or any(not channel.strip() for channel in pair):
+                raise ValueError(
+                    f"{hand} hand needs two channels for bipolar EMG, "
+                    "or an empty pair to skip it")
         if self.envelope not in {"tkeo", "rms"}:
             raise ValueError("envelope must be 'tkeo' or 'rms'")
         if self.window_ms <= 0 or self.step_ms <= 0:
@@ -208,6 +218,7 @@ class RecordingResult:
     hands: list[HandResult]
     marker_shift_s: float = np.nan     # what was actually applied to this file
     detected_shift_s: float = np.nan   # what the recording itself measures
+    skipped_hands: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -254,10 +265,14 @@ def _safe_name(value: str) -> str:
     return cleaned.strip("._") or "unnamed"
 
 
-def parse_pair(text: str) -> tuple[str, str]:
-    parts = [part.strip() for part in text.split(",") if part.strip()]
-    if len(parts) != 2:
-        raise ValueError("enter two comma-separated channels")
+def parse_pair(text: str) -> tuple[str, ...]:
+    """Read a bipolar pair; a blank field explicitly disables that hand."""
+    if not text.strip():
+        return ()
+    parts = [part.strip() for part in text.split(",")]
+    if len(parts) != 2 or not all(parts):
+        raise ValueError(
+            "enter two comma-separated channels, or leave blank to skip this hand")
     return parts[0], parts[1]
 
 
@@ -360,11 +375,19 @@ def load_xdf(path: Path, requested: list[str], config: ProcessingConfig) \
     fs = float(data_stream["info"]["nominal_srate"][0])
     stamps = np.asarray(data_stream["time_stamps"], dtype=np.float64)
     duration = float(stamps[-1] - stamps[0]) if stamps.size > 1 else data.shape[0] / fs
-    signals = _extract_signals(data, labels, requested, path.name)
-
     marker = _xdf_stream(streams, config.marker_stream, continuous=False)
-    wanted = {config.left_condition, config.right_condition, config.rest_condition}
+    wanted = {condition for _hand, condition, _pair in config.enabled_hands()}
+    wanted.add(config.rest_condition)
     events, video = _marker_event_sets(marker, float(stamps[0]), duration, wanted)
+    # A session may have both hands in overt runs but only one in imagery or
+    # quasi runs. Do not require electrodes for trial types absent from this file.
+    active_channels = {
+        channel for _hand, condition, pair in config.enabled_hands()
+        if events[condition].onsets.size for channel in pair
+    }
+    signals = _extract_signals(
+        data, labels, [channel for channel in requested if channel in active_channels],
+        path.name)
     return LoadedRecording(signals, fs, duration, events, video)
 
 
@@ -807,9 +830,13 @@ def _events_for(recording: LoadedRecording, config: ProcessingConfig,
         # Informational only, but report it on the same corrected time axis.
         corrected_video = recording.video_onset_s + shift
         note += f" (corrected video_onset at {corrected_video:+.3f} s)"
-    for condition in (config.left_condition, config.right_condition, config.rest_condition):
-        if condition not in events or not events[condition].onsets.size:
-            raise KeyError(f"condition {condition!r} has no events")
+    conditions = [condition for _hand, condition, _pair in config.enabled_hands()]
+    if not any(condition in events and events[condition].onsets.size
+               for condition in conditions):
+        raise KeyError(
+            f"designated EMG trial conditions {conditions!r} have no events")
+    if config.rest_condition not in events or not events[config.rest_condition].onsets.size:
+        raise KeyError(f"condition {config.rest_condition!r} has no events")
     return events, note
 
 
@@ -1100,7 +1127,12 @@ def analyze_recording(path: Path, name: str, config: ProcessingConfig,
     """
     if require_metrics is None:
         require_metrics = config.trial_figures
-    requested = list(dict.fromkeys(config.left_channels + config.right_channels))
+    hand_specs = config.enabled_hands()
+    if not hand_specs:
+        return RecordingResult(
+            name, str(path), np.nan, "EMG skipped: no hand electrodes designated.", [])
+    requested = list(dict.fromkeys(
+        channel for _hand, _condition, pair in hand_specs for channel in pair))
     loaded = load_xdf(path, requested, config)
     loaded = _resample_loaded(loaded, config.target_fs)
     # Measured before epoching and per recording: the amplifier's timestamp lag
@@ -1110,16 +1142,17 @@ def analyze_recording(path: Path, name: str, config: ProcessingConfig,
         config.data_stream, config.marker_stream)
     events, timing_note = _events_for(loaded, config, shift, shift_note)
 
-    hand_specs = [
-        ("left", config.left_condition, config.left_channels),
-        ("right", config.right_condition, config.right_channels),
-    ]
     results = []
+    skipped_hands = {}
     for hand, condition, pair in hand_specs:
+        event = events.get(condition)
+        if event is None or not event.onsets.size:
+            skipped_hands[hand] = "no trials in this recording"
+            timing_note += f"; {hand} EMG skipped: no {condition} events"
+            continue
         bipolar = loaded.signals[pair[0]] - loaded.signals[pair[1]]
         filtered = filter_emg(bipolar, loaded.fs, config)
         envelope, centers = envelope_trace(filtered, loaded.fs, config)
-        event = events[condition]
         finite_durations = event.durations[np.isfinite(event.durations) &
                                           (event.durations > 0)]
         if not finite_durations.size:
@@ -1181,7 +1214,8 @@ def analyze_recording(path: Path, name: str, config: ProcessingConfig,
     return RecordingResult(
         name, str(path), loaded.fs, timing_note, results,
         marker_shift_s=float(shift),
-        detected_shift_s=(np.nan if estimate is None else estimate.shift_s))
+        detected_shift_s=(np.nan if estimate is None else estimate.shift_s),
+        skipped_hands=skipped_hands)
 
 
 def write_recording_outputs(result: RecordingResult, config: ProcessingConfig,
@@ -1192,6 +1226,8 @@ def write_recording_outputs(result: RecordingResult, config: ProcessingConfig,
     where its files are and one that has not reports empty paths rather than
     names that were never written.
     """
+    if not result.hands:
+        return
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     name = result.recording
@@ -1332,6 +1368,11 @@ def analyze_batch(config: ProcessingConfig,
     output_dir = planned_output_dir(config)
 
     results = []
+    if not config.enabled_hands():
+        emit("EMG skipped: no hand electrodes designated.")
+        return BatchResult(
+            _safe_name(config.participant or Path(config.data_dir).resolve().name),
+            str(output_dir), results, "")
     for index, name in enumerate(config.recordings, start=1):
         path = recording_path(config.data_dir, name)
         display_name = path.stem
@@ -1358,6 +1399,8 @@ def save_batch_outputs(batch: BatchResult, config: ProcessingConfig,
         -> BatchResult:
     """Write an analysed batch's figures, per-trial metrics and summary."""
     emit = progress or (lambda _message: None)
+    if not any(recording.hands for recording in batch.recordings):
+        return batch
     output_dir = Path(batch.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     emit(f"Output: {output_dir}")

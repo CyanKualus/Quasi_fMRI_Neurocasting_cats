@@ -42,9 +42,11 @@ def main() -> int:
         help="seconds added to all embedded marker onsets when detection is "
              "switched off with --no-auto-marker-shift (default: -4.0)")
     parser.add_argument("--left-emg", default="Aux 1.1,Aux 1.2",
-                        help="left bipolar pair: positive,negative")
+                        help="left bipolar pair: positive,negative; "
+                             "empty skips left-hand trials")
     parser.add_argument("--right-emg", default="Aux 2.1,Aux 2.2",
-                        help="right bipolar pair: positive,negative")
+                        help="right bipolar pair: positive,negative; "
+                             "empty skips right-hand trials")
     parser.add_argument("--left-cond", default="left_microrepeat")
     parser.add_argument("--right-cond", default="right_microrepeat")
     parser.add_argument("--rest-cond", default="rest")
@@ -162,6 +164,8 @@ def main() -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
+    if not result.recordings:
+        return 0
     print(f"\nCompleted {len(result.recordings)} recordings.")
     print(f"Figures: {result.output_dir}")
     return 0

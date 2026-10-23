@@ -17,6 +17,23 @@ from emgcasting.core import (EventSet, LoadedRecording, ProcessingConfig,
 
 def test_parse_pair():
     assert parse_pair("Aux 1.1, Aux 1.2") == ("Aux 1.1", "Aux 1.2")
+    assert parse_pair("") == ()
+    assert parse_pair("  ") == ()
+
+
+@pytest.mark.parametrize("text", ["Aux 1.1", "Aux 1.1,", ",Aux 1.2", ",",
+                                  "Aux 1.1,,Aux 1.2", "A,B,C"])
+def test_incomplete_emg_pairs_are_rejected(text):
+    with pytest.raises(ValueError, match="two comma-separated channels"):
+        parse_pair(text)
+
+
+@pytest.mark.parametrize("hand", ["left", "right"])
+@pytest.mark.parametrize("pair", [("A",), ("A", ""), ("A", "B", "C")])
+def test_config_rejects_incomplete_designated_pairs(hand, pair):
+    config = ProcessingConfig(".", ["x"], **{f"{hand}_channels": pair})
+    with pytest.raises(ValueError, match=f"{hand} hand needs two channels"):
+        config.validate()
 
 
 # ---------------------------------------------------------------------------

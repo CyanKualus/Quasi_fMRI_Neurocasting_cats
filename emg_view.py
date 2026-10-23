@@ -2,7 +2,7 @@
 
 Two levels of detail, because the two questions are different ones. The tab
 answers "which recordings are contaminated" at a glance: every recording shows
-its mean left- and right-hand envelope side by side, and under each the share
+the designated hands' mean envelopes, and under each the share
 of trials the detector called high, against the false-positive floor the same
 detector produced on that recording's own rest. The trial browser answers "and
 which trials, exactly": all of a hand's trials at once as a grid of thumbnails,
@@ -320,7 +320,7 @@ class TrialsWindow(QtWidgets.QDialog):
 
 
 class RecordingCard(QtWidgets.QGroupBox):
-    """One recording: both mean envelopes, both shares, both trial buttons."""
+    """One recording: mean envelopes, shares and buttons for recorded hands."""
 
     def __init__(self, result, config, parent=None):
         super().__init__(parent)
@@ -386,6 +386,13 @@ class RecordingCard(QtWidgets.QGroupBox):
             grid.addWidget(share, 1, column)
             grid.addLayout(button_row, 2, column)
             grid.setColumnStretch(column, 1)
+
+        if self.result.skipped_hands:
+            skipped = QtWidgets.QLabel("\n".join(
+                f"{hand.capitalize()} hand skipped: {reason}."
+                for hand, reason in self.result.skipped_hands.items()))
+            skipped.setWordWrap(True)
+            grid.addWidget(skipped, 3, 0, 1, max(1, len(self.result.hands)))
 
     def _open_trials(self, hand):
         window = TrialsWindow(self.result.recording, hand, self.config, self)
@@ -478,6 +485,9 @@ class EMGTab(QtWidgets.QWidget):
             self._set_status(f"EMG not started: {exc}")
             return False
         self.config = config
+        if not config.enabled_hands():
+            self.skip("EMG skipped: no hand electrodes designated.")
+            return False
         self._clear_cards()
         self.batch = None
         self.btn_save.setEnabled(False)
@@ -509,9 +519,10 @@ class EMGTab(QtWidgets.QWidget):
         self._show(batch)
         scored = sum(1 for rec in batch.recordings for hand in rec.hands
                      if hand.n_high_trials is not None)
+        total = sum(len(rec.hands) for rec in batch.recordings)
         self._set_status(
             f"{len(batch.recordings)} recording(s), {scored} of "
-            f"{2 * len(batch.recordings)} hands scored. Nothing written yet.")
+            f"{total} hands scored. Nothing written yet.")
         self.btn_save.setEnabled(True)
         self.analysis_finished.emit(True)
 

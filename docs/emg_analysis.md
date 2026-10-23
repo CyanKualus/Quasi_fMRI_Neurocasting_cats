@@ -6,8 +6,9 @@ Start tab is documented in
 [`eeg_transfer_score.md`](eeg_transfer_score.md);
 [`../README.md`](../README.md) describes the merged application as a whole.
 
-Every recording produces two mean envelopes, one per bipolar hand derivation,
-and a share of trials carrying high EMG in each hand. The purpose is screening:
+Every recording produces one mean envelope per designated bipolar hand
+derivation, and a share of trials carrying high EMG in that hand. The purpose
+is screening:
 overt runs are expected to be full of hand EMG, and quasi-movement or imagery
 runs are not, so a high share there says that recording's EEG is contaminated
 by real movement.
@@ -39,6 +40,27 @@ EEG fields is on the Start tab:
 - **left hand EMG (+, −)**: `Aux 1.1, Aux 1.2`
 - **right hand EMG (+, −)**: `Aux 2.1, Aux 2.2`
 
+Leave either field blank to skip that hand's EMG analysis. For a day-1 recording
+with only right-hand electrodes, clear **left hand EMG (+, −)** and enter the
+actual right-hand channel labels in **right hand EMG (+, −)**. The omitted hand
+needs neither channels nor its `left_microrepeat`/`right_microrepeat` markers;
+its trials are not analysed, plotted or included in CSV results. If its markers
+are present, they still delimit neighbouring events' durations. The remaining
+hand still requires its own trial markers and `rest` events. A partially entered
+pair is an error: specify both channels or leave the whole field blank.
+
+With both electrode pairs designated, each recording is checked for its own
+trial types. For example, OM can contain left and right trials while QM and
+imagery contain only right trials. The latter recordings skip left-hand EMG
+and show "Left hand skipped: no trials in this recording." They produce no
+left-hand figures or summary rows and do not require left-hand channels. OM
+still analyses both hands. A recording without any designated hand's trial
+markers, or without rest markers, remains an error.
+
+Clearing both fields skips EMG entirely and allows the EEG analysis to proceed.
+These fields do not change the EEG hand selection. Blank fields are remembered
+between sessions, just like channel labels.
+
 The hand mapping is based on the actual overt recordings: Aux pair 1 activates
 strongly during left-labelled events and Aux pair 2 during right-labelled ones.
 Channel numbers (1-based) are accepted where a file carries no labels. Event
@@ -54,7 +76,7 @@ carries an `emg_` prefix.
 
 One card per recording, in the order the three filename lists give:
 
-- both mean envelopes side by side, left hand and right hand;
+- the designated hands' mean envelopes (side by side when both are recorded);
 - under each, the share of trials the detector called high — `9/12 high EMG =
   75%` — and, only when there is one, the caveat on that share: that it is a
   known underestimate, or that the hand could not be scored at all;
@@ -459,6 +481,13 @@ python run_emg_cli.py `
 Unlike the application, the CLI analyses and writes in one call. Use
 `python run_emg_cli.py --help` for channel, filter, baseline and output
 options; `run_cli.py` is the EEG transfer-score runner.
+
+To skip a hand from the CLI, pass `--left-emg=` or `--right-emg=` (an explicit
+empty value). For example, add `--left-emg= --right-emg="Aux 2.1,Aux 2.2"` for
+right-hand-only EMG. Omitting the option entirely retains its default electrode
+pair. Passing both options empty skips EMG without reading recordings or writing
+output files. Saved summaries and new figures include only designated hands;
+files saved by earlier runs are not deleted.
 
 XDF is the only supported format: it carries both the embedded markers and the
 named channels the pipeline needs.

@@ -7,6 +7,7 @@ the classifier, which ``test_emg_core.py`` covers.
 """
 import os
 import sys
+from dataclasses import replace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -93,6 +94,78 @@ def test_every_recording_gets_a_card_with_both_hands(qapp, batch):
             assert all(b.isEnabled() for b in buttons)
         assert "2 recording(s)" in tab.lbl_status.text()
         assert "4 hands scored" in tab.lbl_status.text()
+    finally:
+        tab.deleteLater()
+
+
+@pytest.mark.parametrize("hand", ["left", "right"])
+def test_single_hand_cards_have_only_that_hands_plots_and_trials(qapp, batch, hand):
+    _analysed, config = batch
+    other = "left" if hand == "right" else "right"
+    config = replace(config, **{f"{other}_channels": ()})
+    analysed = core.analyze_batch(config)
+    tab = emg_view.EMGTab(lambda: config)
+    tab.config = config
+    tab._analysis_done(analysed)
+    try:
+        assert "2 of 2 hands scored" in tab.lbl_status.text()
+        for index in range(len(analysed.recordings)):
+            card = tab.cards_layout.itemAt(index).widget()
+            assert len(card.findChildren(emg_view.StaticCanvas)) == 1
+            button, = card.findChildren(QtWidgets.QPushButton)
+            assert button.text() == f"{hand}-hand trials (12)…"
+            assert button.isEnabled()
+    finally:
+        tab.deleteLater()
+
+
+@pytest.mark.parametrize("missing", ["left", "right"])
+def test_card_explains_an_absent_trial_type_without_a_fake_result(
+        qapp, batch, monkeypatch, missing):
+    _analysed, config = batch
+    load = core.load_xdf
+
+    def mixed_load(path, requested, config):
+        recording = load(path, requested, config)
+        if path.stem == "qm1":
+            recording.marker_events = {
+                name: events for name, events in recording.marker_events.items()
+                if name != missing}
+        return recording
+
+    monkeypatch.setattr(core, "load_xdf", mixed_load)
+    analysed = core.analyze_batch(config)
+    tab = emg_view.EMGTab(lambda: config)
+    tab.config = config
+    tab._analysis_done(analysed)
+    try:
+        assert "3 of 3 hands scored" in tab.lbl_status.text()
+        om_card = tab.cards_layout.itemAt(0).widget()
+        qm_card = tab.cards_layout.itemAt(1).widget()
+        assert len(om_card.findChildren(emg_view.StaticCanvas)) == 2
+        assert len(qm_card.findChildren(emg_view.StaticCanvas)) == 1
+        button, = qm_card.findChildren(QtWidgets.QPushButton)
+        assert not button.text().startswith(missing)
+        assert any(label.text() == f"{missing.capitalize()} hand skipped: no trials in this recording."
+                   for label in qm_card.findChildren(QtWidgets.QLabel))
+    finally:
+        tab.deleteLater()
+
+
+def test_both_hands_omitted_clears_old_results_and_starts_no_worker(qapp, batch):
+    analysed, config = batch
+    disabled = replace(config, left_channels=(), right_channels=(), recordings=[])
+    tab = emg_view.EMGTab(lambda: disabled)
+    tab.config = config
+    tab._analysis_done(analysed)
+    try:
+        assert tab.start() is False
+        assert tab.worker is None
+        assert tab.batch is None
+        assert tab.cards_layout.count() == 1  # only the layout's stretch
+        assert not tab.btn_save.isEnabled()
+        assert not tab.btn_open.isEnabled()
+        assert "EMG skipped" in tab.lbl_status.text()
     finally:
         tab.deleteLater()
 
@@ -300,6 +373,20 @@ def test_start_runs_the_emg_half_first_and_then_the_eeg_one(
         assert window._start_emg() is False
         assert started == [True]
         assert "XDF" in window.emg_tab.lbl_status.text()
+
+        # No designated electrodes skips EMG and immediately releases EEG.
+        window.cmb_ftype.setCurrentIndex(window.cmb_ftype.findData("xdf"))
+        window.ed_emg_left.clear()
+        window.ed_emg_right.clear()
+        monkeypatch.setattr(window.emg_tab, "start",
+                            emg_view.EMGTab.start.__get__(window.emg_tab))
+        previous_worker = window.worker
+        window.on_start()
+        assert window.worker is not previous_worker
+        window.worker.wait(5000)
+        qapp.processEvents()
+        assert window._pending_eeg is None
+        assert "EMG skipped" in window.emg_tab.lbl_status.text()
     finally:
         window.close()
         qapp.processEvents()

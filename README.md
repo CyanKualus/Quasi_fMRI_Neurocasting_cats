@@ -97,6 +97,17 @@ filename lists from that folder; the lists stay editable. You can also click
 This fills in the path and subject name and detects the recordings. When
 selecting a session subfolder such as `008TST/D1`, the subject remains `008TST`.
 
+Leave a hand's **EMG (+, −)** field blank if it was not recorded. That hand's
+EMG channels and left/right trial type are skipped, including plots and CSV
+rows. For right-hand-only day-1 recordings, clear the left-hand field and enter
+the right-hand pair's actual channel labels. Clearing both fields skips EMG
+screening and runs EEG only; the EEG movement selection is independent.
+
+Trial availability is checked separately in each recording. With both EMG
+pairs designated, a session can contain OM with both hands and QM/imagery with
+only right-hand trials. The absent trial type is skipped and labelled on that
+recording's EMG card, while both hands remain available for the OM recordings.
+
 **START runs both halves.** The EMG screening runs first and opens the EMG
 Analysis tab; the EEG pipeline then runs on the same recordings and opens the
 EEG Components tab when its CSP components are ready. EMG goes first because it
@@ -120,8 +131,8 @@ recording produced — the time axis in particular comes from the marker
 durations found in the files, so there is nothing truthful to draw before they
 are read.
 
-**EMG Analysis** — one card per recording: the mean left- and right-hand
-envelopes side by side, the share of trials carrying high EMG in each hand,
+**EMG Analysis** — one card per recording: the designated hands' mean
+envelopes, the share of trials carrying high EMG in each designated hand,
 and a button per hand that opens every trial of that hand. The detector's
 false-positive rate on the recording's own rest is measured but not shown on
 the card; it is in `emg_summary.csv` and in the `run_emg_cli.py` table. The trial

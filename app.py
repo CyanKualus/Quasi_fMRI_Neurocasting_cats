@@ -968,16 +968,18 @@ class NeuroCastingApp(QtWidgets.QMainWindow):
         shift_holder.setLayout(shift_row)
 
         # ---- EMG electrodes ----
-        # The EEG half analyses the hand chosen above; the EMG half always
-        # analyses both, so both bipolar pairs are named here regardless.
+        # The EEG hand selection is independent of EMG: each nonempty pair
+        # enables that hand's EMG trials, and a blank pair skips them.
         self.ed_emg_left = QtWidgets.QLineEdit(EMG_LEFT_CHANNELS_DEFAULT)
         self.ed_emg_right = QtWidgets.QLineEdit(EMG_RIGHT_CHANNELS_DEFAULT)
         for edit, side in ((self.ed_emg_left, "left"),
                            (self.ed_emg_right, "right")):
+            edit.setPlaceholderText("Not recorded — leave blank")
             edit.setToolTip(
                 f"Positive and negative channel of the {side}-hand bipolar EMG "
                 "derivation, as labelled in the recording. Channel numbers "
-                "(1-based) are accepted where a file carries no labels.")
+                "(1-based) are accepted where a file carries no labels. "
+                f"Leave blank to skip {side}-hand EMG trials.")
 
         self.cmb_movement.setFixedWidth(FIELD_WIDTH_SHORT)
         self.ed_emg_left.setFixedWidth(FIELD_WIDTH_LIST)
